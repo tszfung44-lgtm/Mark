@@ -844,6 +844,46 @@
       transform: translateX(-50%) translateY(0);
     }
 
+    .applepay-banner {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: #ecfdf5;
+      border: 1px solid #a7f3d0;
+      color: #065f46;
+      padding: 11px 13px;
+      border-radius: 13px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .applepay-banner.show {
+      display: flex;
+    }
+
+    .applepay-banner button {
+      border: none;
+      background: transparent;
+      color: #065f46;
+      font-size: 16px;
+      cursor: pointer;
+      padding: 2px 6px;
+      flex-shrink: 0;
+    }
+
+    .url-box {
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 9px 11px;
+      font-size: 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: var(--text);
+      word-break: break-all;
+      margin-bottom: 10px;
+    }
+
     .modal-backdrop {
       position: fixed;
       inset: 0;
@@ -939,6 +979,10 @@
     <main class="content">
       <!-- TAB 1: RECORD -->
       <div class="tab-pane active" id="tabRecord">
+        <div class="applepay-banner" id="applePayBanner">
+          <span id="applePayBannerText"></span>
+          <button type="button" id="closeApplePayBanner" aria-label="關閉">✕</button>
+        </div>
         <section class="card">
           <div class="card-header">
             <h2 class="card-title">一鍵快捷記帳</h2>
@@ -1064,11 +1108,23 @@
           <div class="action-bar" style="margin-bottom:8px;">
             <button type="button" class="sec-btn" id="exportJsonBtn">備份全機 JSON</button>
             <button type="button" class="sec-btn" id="importJsonBtn">還原 JSON 備份</button>
-            <input type="file" id="importJsonFile" accept=".json,application/json" style="display:none;" />
+            <input type="file" id="importJsonFile" accept=".json,.txt,application/json,text/plain" style="display:none;" />
           </div>
           <div class="action-bar">
             <button type="button" class="sec-btn" id="loadDemoBtn">載入全年示範</button>
             <button type="button" class="sec-btn danger" id="clearAllBtn">清空所有紀錄</button>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-header">
+            <h2 class="card-title">Apple Pay 自動記帳（iPhone 捷徑）</h2>
+          </div>
+          <p style="font-size:12px;color:var(--muted);margin:-6px 0 10px;">在捷徑「打開 URL」貼上以下網址並將變數填入 <code>amt</code> 與 <code>note</code>。預設 <code>auto=1</code> 會自動入帳；改為 <code>auto=0</code> 會先帶入表單供你確認。</p>
+          <div class="url-box" id="shortcutUrlBox">https://tszfung44-lgtm.github.io/1/?amt=&amp;note=&amp;auto=1</div>
+          <div class="action-bar">
+            <button type="button" class="sec-btn" id="copyAutoUrlBtn">複製自動入帳網址</button>
+            <button type="button" class="sec-btn" id="copyPrefillUrlBtn">複製確認後入帳網址</button>
           </div>
         </section>
       </div>
@@ -1307,6 +1363,11 @@
         confirmDesc: document.getElementById("confirmDesc"),
         confirmCancelBtn: document.getElementById("confirmCancelBtn"),
         confirmOkBtn: document.getElementById("confirmOkBtn"),
+        applePayBanner: document.getElementById("applePayBanner"),
+        applePayBannerText: document.getElementById("applePayBannerText"),
+        closeApplePayBanner: document.getElementById("closeApplePayBanner"),
+        copyAutoUrlBtn: document.getElementById("copyAutoUrlBtn"),
+        copyPrefillUrlBtn: document.getElementById("copyPrefillUrlBtn"),
         toast: document.getElementById("toast")
       };
 
@@ -2152,7 +2213,168 @@
         });
       });
 
+      function copyTextSafe(text, label) {
+        function fallback() {
+          try {
+            const ta = document.createElement("textarea");
+            ta.value = text;
+            ta.style.position = "fixed";
+            ta.style.opacity = "0";
+            document.body.appendChild(ta);
+            ta.focus();
+            ta.select();
+            document.execCommand("copy");
+            document.body.removeChild(ta);
+            showToast(label || "已複製網址");
+          } catch (err) {
+            showToast("複製失敗，請手動複製");
+          }
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(function () {
+            showToast(label || "已複製網址");
+          }).catch(fallback);
+        } else {
+          fallback();
+        }
+      }
+
+      if (el.copyAutoUrlBtn) {
+        el.copyAutoUrlBtn.addEventListener("click", function () {
+          copyTextSafe("https://tszfung44-lgtm.github.io/1/?amt=&note=&auto=1", "已複製自動入帳網址");
+        });
+      }
+
+      if (el.copyPrefillUrlBtn) {
+        el.copyPrefillUrlBtn.addEventListener("click", function () {
+          copyTextSafe("https://tszfung44-lgtm.github.io/1/?amt=&note=&auto=0", "已複製確認後入帳網址");
+        });
+      }
+
+      if (el.closeApplePayBanner) {
+        el.closeApplePayBanner.addEventListener("click", function () {
+          el.applePayBanner.classList.remove("show");
+        });
+      }
+
+      function parseAmountParam(raw) {
+        if (!raw) return NaN;
+        const cleaned = String(raw)
+          .replace(/HK\$|HKD|USD|MOP|RMB|CNY|\$|,/gi, "")
+          .replace(/[^0-9.\-]/g, "");
+        const val = parseFloat(cleaned);
+        return (!isNaN(val) && val > 0) ? Math.round(val * 100) / 100 : NaN;
+      }
+
+      function guessCategoryFromNote(note) {
+        const s = String(note || "").toLowerCase();
+        if (!s) return "other";
+        const rules = [
+          { cat: "transit", kw: ["uber", "mtr", "港鐵", "kmb", "九巴", "citybus", "城巴", "taxi", "的士", "octopus", "八達通", "aavs", "tram", "電車", "ferry", "渡輪", "parking", "泊車", "shell", "esso", "caltex"] },
+          { cat: "delivery", kw: ["keeta", "foodpanda", "deliveroo", "mcdonald", "麥當勞", "kfc", "starbucks", "cafe", "coffee", "tamjai", "譚仔", "yoshinoya", "吉野家", "fairwood", "大快活", "café de coral", "大家樂", "maxim", "美心", "sushiro", "壽司", "外賣", "restaurant", "茶餐廳", "麵", "飯", "飲"] },
+          { cat: "cvs", kw: ["7-eleven", "7-11", "circle k", "ok", "parknshop", "百佳", "wellcome", "惠康", "donki", "aeon", "yata", "一田", "watsons", "屈臣氏", "mannings", "萬寧", "超市", "便利店", "market place", "u select"] },
+          { cat: "shopping", kw: ["pinduoduo", "拼多多", "taobao", "淘寶", "alipay", "uniqlo", "zara", "apple", "decathlon", "amazon", "hktvmall", "ikea", "log-on", "誠品", "豐澤", "百老匯"] },
+          { cat: "travel", kw: ["trip.com", "agoda", "booking.com", "klook", "cathay", "hk express", "hotel", "酒店", "macau", "澳門", "thailand", "泰國", "japan", "日本", "flight", "機票"] },
+          { cat: "home", kw: ["clp", "中電", "hk electric", "港燈", "towngas", "煤氣", "hkt", "csl", "smartone", "3hk", "water", "水務", "rent", "租", "管理費"] }
+        ];
+        for (let i = 0; i < rules.length; i++) {
+          const r = rules[i];
+          for (let j = 0; j < r.kw.length; j++) {
+            if (s.indexOf(r.kw[j]) !== -1) return r.cat;
+          }
+        }
+        return "other";
+      }
+
+      function resolveJarParam(jarRaw) {
+        if (jarRaw) {
+          const q = String(jarRaw).trim().toLowerCase();
+          const byId = findJar(jarRaw);
+          if (byId) return byId.id;
+          const byName = state.jars.find(function (j) {
+            return j.name.toLowerCase().indexOf(q) !== -1;
+          });
+          if (byName) return byName.id;
+        }
+        if (findJar("jar_cc")) return "jar_cc";
+        return state.jars[0] ? state.jars[0].id : "";
+      }
+
+      function handleApplePayParams() {
+        let params;
+        try {
+          params = new URLSearchParams(window.location.search);
+        } catch (e) {
+          return;
+        }
+        const rawAmt = params.get("amt") || params.get("amount");
+        const rawNote = params.get("note") || params.get("merchant") || params.get("name") || "";
+        const rawCat = params.get("cat") || params.get("category") || "";
+        const rawJar = params.get("jar") || params.get("card") || "";
+        const rawDate = params.get("date") || "";
+        const rawAuto = (params.get("auto") || "").toLowerCase();
+
+        if (!rawAmt && !rawNote) return;
+
+        const amt = parseAmountParam(rawAmt);
+        const note = rawNote.trim().slice(0, 40);
+        const cat = (rawCat && ALL_CATS[rawCat]) ? rawCat : guessCategoryFromNote(note);
+        const jarId = resolveJarParam(rawJar);
+        const dateVal = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : todayStr();
+        const isAuto = rawAuto === "1" || rawAuto === "true" || rawAuto === "yes";
+
+        // Clean URL query params so refreshing won't duplicate the entry
+        try {
+          if (window.history && window.history.replaceState) {
+            window.history.replaceState({}, document.title, window.location.pathname);
+          }
+        } catch (e) {
+          // Ignore history restriction errors
+        }
+
+        const catInfo = ALL_CATS[cat] || { name: "其他", emoji: "📦" };
+
+        if (isAuto && !isNaN(amt)) {
+          const tx = {
+            id: "ap_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
+            type: "expense",
+            amount: amt,
+            category: cat,
+            jarId: jarId,
+            toJarId: null,
+            note: note || "Apple Pay",
+            date: dateVal,
+            createdAt: Date.now()
+          };
+          state.transactions.push(tx);
+          applyTxToJars(tx, 1);
+          state.activeMonth = dateVal.slice(0, 7);
+          state.activeYear = parseInt(dateVal.slice(0, 4), 10);
+          state.filterCategory = null;
+          saveState();
+          switchTab("tabRecord");
+          el.applePayBannerText.textContent = "已自動入帳：" + catInfo.emoji + " " + tx.note + " " + formatHKD(tx.amount);
+          el.applePayBanner.classList.add("show");
+          showToast("Apple Pay 已自動入帳 " + formatHKD(tx.amount));
+          return;
+        }
+
+        // Prefill mode (user taps 記一筆 to confirm)
+        switchTab("tabRecord");
+        setEntryType("expense");
+        state.selectedCategory = cat;
+        el.noteInput.value = note || "Apple Pay";
+        el.dateInput.value = dateVal;
+        if (!isNaN(amt)) el.amountInput.value = amt.toFixed(2);
+        render();
+        if (jarId && findJar(jarId)) el.fromJarSelect.value = jarId;
+        el.applePayBannerText.textContent = "已從 Apple Pay 帶入（" + catInfo.emoji + " " + catInfo.name + "），確認後按「記一筆」";
+        el.applePayBanner.classList.add("show");
+        showToast("已帶入 Apple Pay 交易資料");
+      }
+
       render();
+      handleApplePayParams();
     })();
   </script>
 </body>
